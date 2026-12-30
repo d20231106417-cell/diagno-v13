@@ -155,3 +155,38 @@ def test_expert_review():
         # start over
         assert c.delete("/api/review/mine", headers=t1).json()["deleted"] == 400
         assert c.get("/api/review/profiles", headers=t1).json()["done"] == 0
+
+
+def test_registration():
+    import app.main as m
+    m._REGS.clear()
+    with TestClient(app) as c:
+        assert c.get("/api/public-config").json()["registration"] == "approval"
+        new = {"name": "Cikgu Daftar", "email": "daftar@diagno.my", "password": "rahsia123"}
+        assert c.post("/api/register", json={**new, "password": "short"}).status_code == 422
+        assert c.post("/api/register", json={**new, "email": "not-an-email"}).status_code == 422
+        r = c.post("/api/register", json=new)
+        assert r.status_code == 201 and r.json() == {"status": "pending"}
+        assert c.post("/api/register", json=new).status_code == 400  # same email again
+        r = c.post("/api/login", json={"email": new["email"], "password": new["password"]})
+        assert r.status_code == 403 and "approval" in r.json()["detail"]
+
+        adm = login(c, "admin@diagno.my", "admin123")
+        pend = [u for u in c.get("/api/users", headers=adm).json() if u["role"] == "pending"]
+        assert [u["email"] for u in pend] == ["daftar@diagno.my"]
+        t1 = login(c, "guru@diagno.my", "guru123")
+        assert c.post(f"/api/users/{pend[0]['id']}/approve", headers=t1).status_code == 403  # only admin
+        assert c.post(f"/api/users/{pend[0]['id']}/approve", headers=adm).status_code == 200
+        h = login(c, new["email"], new["password"])
+        assert c.get("/api/classes", headers=h).json() == []  # a new teacher sees no other teacher's classes
+        assert c.get("/api/me", headers=h).json()["role"] == "teacher"
+
+        for i in range(5):  # 5 registrations per hour per device
+            c.post("/api/register", json={**new, "email": f"x{i}@diagno.my"})
+        assert c.post("/api/register", json={**new, "email": "x9@diagno.my"}).status_code == 429
+        m.REGISTRATION = "closed"
+        try:
+            assert c.post("/api/register", json={**new, "email": "y@diagno.my"}).status_code == 403
+        finally:
+            m.REGISTRATION = "approval"
+        m._REGS.clear()

@@ -7,14 +7,14 @@ from datetime import date, datetime
 from typing import Dict, List, Optional
 
 import pandas as pd
-from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 
 from . import ai, analysis, pdf, review
-from .config import BASE_DIR, PRODUCTION, REPORT_DIR, RISK_HIGH, SCHOOL_NAME, TOPIC_CODES, TOPIC_NAMES, TOPIC_SHORT
+from .config import BASE_DIR, PRODUCTION, REGISTRATION, REPORT_DIR, RISK_HIGH, SCHOOL_NAME, TOPIC_CODES, TOPIC_NAMES, TOPIC_SHORT
 from .db import Base, SessionLocal, engine, get_db
 from .models import (ActivityLog, AnalysisRun, Mark, Report, ReviewJudgement, SchoolClass, Student, Topic, User)
 from .security import (class_for, create_token, get_current_user, hash_password, require_admin, student_for,
@@ -126,7 +126,7 @@ def health():
 
 @app.get("/api/public-config")
 def public_config():
-    return {"production": PRODUCTION, "demo_logins": not PRODUCTION}
+    return {"production": PRODUCTION, "demo_logins": not PRODUCTION, "registration": REGISTRATION, "school": SCHOOL_NAME}
 
 
 @app.post("/api/login")
@@ -141,11 +141,62 @@ def login(body: LoginIn, db: Session = Depends(get_db)):
     if not user or not verify_password(body.password, user.password_hash):
         _FAILS[key].append(now)
         raise HTTPException(401, "Email or password is incorrect.")
+    if user.role == "pending":
+        raise HTTPException(403, "Your account is waiting for the administrator's approval.")
     _FAILS.pop(key, None)
     if not user.active:
         raise HTTPException(403, "This account has been deactivated. Contact the administrator.")
     log(db, user, "login", user.email)
     return {"token": create_token(user), "user": _user(user)}
+
+
+_REGS: Dict[str, list] = {}
+MAX_REGS_PER_HOUR = 5
+
+
+class RegisterIn(BaseModel):
+    name: str = Field(max_length=120)
+    email: str = Field(max_length=120)
+    password: str = Field(min_length=8, max_length=100)
+
+    @field_validator("name")
+    @classmethod
+    def check_name(cls, v):
+        v = " ".join(v.split())
+        if len(v) < 2:
+            raise ValueError("Enter your full name.")
+        return v
+
+    @field_validator("email")
+    @classmethod
+    def check_email(cls, v):
+        v = v.strip().lower()
+        if not EMAIL_RE.match(v):
+            raise ValueError("Enter a valid email address.")
+        return v
+
+
+@app.post("/api/register", status_code=201)
+def register(body: RegisterIn, request: Request, db: Session = Depends(get_db)):
+    """Self-registration creates a teacher account only (never an administrator)."""
+    if REGISTRATION == "closed":
+        raise HTTPException(403, "Registration is closed. Ask the administrator for an account.")
+    ip = request.client.host if request.client else "?"
+    now = time.time()
+    recent = [t for t in _REGS.get(ip, []) if now - t < 3600]
+    if len(recent) >= MAX_REGS_PER_HOUR:
+        raise HTTPException(429, "Too many accounts created from this device. Please try again later.")
+    if db.query(User).filter(User.email == body.email).first():
+        raise HTTPException(400, "That email is already registered. Try logging in.")
+    role = "teacher" if REGISTRATION == "open" else "pending"
+    user = User(name=body.name, email=body.email, password_hash=hash_password(body.password), role=role)
+    db.add(user)
+    db.commit()
+    _REGS[ip] = recent + [now]
+    log(db, user, "user.register", user.email)
+    if role == "pending":
+        return {"status": "pending"}
+    return {"status": "active", "token": create_token(user), "user": _user(user)}
 
 
 def _user(u: User):
@@ -565,6 +616,19 @@ def update_user(uid: int, body: UserIn, db: Session = Depends(get_db), admin: Us
         u.password_hash = hash_password(body.password)
     db.commit()
     log(db, admin, "user.update", u.email)
+    return _user(u)
+
+
+@app.post("/api/users/{uid}/approve")
+def approve_user(uid: int, db: Session = Depends(get_db), admin: User = Depends(require_admin)):
+    u = db.get(User, uid)
+    if not u:
+        raise HTTPException(404, "User not found.")
+    if u.role != "pending":
+        raise HTTPException(400, "This account is not waiting for approval.")
+    u.role = "teacher"
+    db.commit()
+    log(db, admin, "user.approve", u.email)
     return _user(u)
 
 

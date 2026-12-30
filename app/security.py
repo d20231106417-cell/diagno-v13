@@ -37,7 +37,7 @@ def get_current_user(creds: HTTPAuthorizationCredentials = Depends(_bearer), db:
     except jwt.PyJWTError:
         raise HTTPException(401, "Your session expired. Please log in again.")
     user = db.get(User, int(payload["sub"]))
-    if not user or not user.active:
+    if not user or not user.active or user.role == "pending":
         raise HTTPException(401, "This account is not active.")
     return user
 

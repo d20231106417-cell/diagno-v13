@@ -31,6 +31,8 @@ if PRODUCTION and (SECRET_KEY == _DEFAULT_SECRET or len(SECRET_KEY) < 24):
     raise RuntimeError("Production mode needs DIAGNO_SECRET set to a random value of at least 24 characters.")
 TOKEN_HOURS = 8
 SCHOOL_NAME = os.getenv("DIAGNO_SCHOOL", "SMK Damansara Damai")
+# Who can create accounts: "approval" (default, admin approves), "open" (instant), or "closed"
+REGISTRATION = os.getenv("DIAGNO_REGISTRATION", "approval").lower()
 
 # code (used in CSV columns and as model features), full English name, short label for tables and charts.
 # Malay names: Fungsi dan Persamaan Kuadratik, Asas Nombor, Penaakulan Logik, Operasi Set, Rangkaian dalam Teori Graf,

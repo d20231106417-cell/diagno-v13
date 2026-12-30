@@ -51,6 +51,7 @@ A browser window may ask you to sign in to GitHub the first time. Refresh the re
 | `DIAGNO_DEMO_DATA` | `true` (creates demo classes and students) |
 | `DIAGNO_DEMO_PASSWORD` | password for the demo teacher `guru@diagno.my`, at least 8 characters |
 | `DIAGNO_SCHOOL` | optional, the school name shown on PDF reports |
+| `DIAGNO_REGISTRATION` | optional: `approval` (default, you approve new accounts), `open` or `closed` |
 
 Generate the secret on your laptop (in the VS Code terminal with the virtual environment active):
 ```

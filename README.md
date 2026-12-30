@@ -121,6 +121,13 @@ Metrics (accuracy, precision, recall, F1) are in `models/metrics.json` and the n
 The **Expert review** page lets a teacher judge 40 made-up student profiles without seeing the AI's answer. The admin page then shows
 agreement, precision, recall and Cohen's kappa for the AI and for the plain rule. See **REVIEW_STUDY.md** for how to run it and how to read the results.
 
+## 5c. Accounts and registration (version 1.4)
+
+- **Log in** with email and password. Teachers can also choose **Create account** on the login screen.
+- A new account is a teacher account and waits for approval. The admin opens **Admin > Account requests** and presses **Approve** or **Reject**.
+- Change this with the `DIAGNO_REGISTRATION` setting: `approval` (default), `open` (no approval) or `closed` (no self-registration).
+- Forgotten password: the admin sets a new one with **Admin > Edit**.
+
 ## 6. Publishing online
 
 See **DEPLOY.md** for a step-by-step guide (GitHub + Render free tier, demo only, synthetic data).

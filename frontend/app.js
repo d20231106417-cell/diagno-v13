@@ -1,7 +1,7 @@
 "use strict";
 /* Diagno front end - plain JavaScript, no build step. Talks to the FastAPI backend under /api. */
 
-const S = { short: {}, riskHigh: 5, config: { demo_logins: true }, token: localStorage.getItem("diagno_token"), user: null, school: "", codes: [], topicName: {},
+const S = { short: {}, riskHigh: 5, config: { demo_logins: true, registration: "approval" }, token: localStorage.getItem("diagno_token"), user: null, school: "", codes: [], topicName: {},
   classes: [], classId: Number(localStorage.getItem("diagno_class")) || null };
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -96,29 +96,102 @@ function bindPicker() {
 }
 const heat = (score) => `hsl(${Math.round(Math.max(0, Math.min(100, score)) * 1.2)} 68% 82%)`;
 
-/* ---------------------------------------------------------------- auth + shell */
-function renderLogin() {
-  $("#app").innerHTML = `<div class="login"><section class="login-art"><h1>Diagno</h1>
-    <p class="big">Find the topics your students will struggle with, <em>before</em> the exam does.</p>
-    <ul><li>Upload quiz scores as a CSV file</li><li>The AI flags weak topics and explains why</li><li>Download a PDF report for a student or a whole class</li></ul></section>
-    <form class="login-form" id="loginForm"><h2>Log in</h2>
-    <label>Email<input name="email" type="email" required autocomplete="username"></label>
-    <label>Password<input name="password" type="password" required autocomplete="current-password"></label>
+/* ---------------------------------------------------------------- icons */
+const ICONS = {
+  home: '<path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/><path d="M10 20v-6h4v6"/>',
+  classes: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
+  students: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.600 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><path d="M16 4.5a3.5 3.5 0 010 7M18 14.8c2 .8 3.2 2.5 3.7 5.2"/>',
+  upload: '<path d="M12 15V4M7 9l5-5 5 5"/><path d="M4 15v4a1 1 0 001 1h14a1 1 0 001-1v-4"/>',
+  analysis: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
+  reports: '<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 12h6M9 16h6"/>',
+  model: '<rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/>',
+  review: '<path d="M9 11l3 3 8-8"/><path d="M20 12v7a2 2 0 01-2 2H6a2 2 0 01-2-2V6a2 2 0 012-2h9"/>',
+  admin: '<path d="M12 3l8 3v6c0 4.5-3.2 7.8-8 9-4.8-1.2-8-4.5-8-9V6z"/><path d="M9 12l2 2 4-4"/>',
+  warn: '<path d="M12 3l10 18H2z"/><path d="M12 10v4M12 17.5v.5"/>',
+  logout: '<path d="M15 4h4a1 1 0 011 1v14a1 1 0 01-1 1h-4"/><path d="M10 16l-4-4 4-4M6 12h10"/>',
+  eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/>',
+  check: '<circle cx="12" cy="12" r="10"/><path d="M7.5 12.5l3 3 6-6.5"/>',
+};
+const svg = (name, size = 20) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
+const LOGO = `<svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true"><rect width="34" height="34" rx="9" fill="#4f63e6"/><rect x="7" y="17" width="5" height="10" rx="1.5" fill="#fff"/><rect x="14.5" y="11" width="5" height="16" rx="1.5" fill="#fff"/><rect x="22" y="7" width="5" height="20" rx="1.5" fill="#ff8d84"/></svg>`;
+
+/* ---------------------------------------------------------------- auth (log in / create account) */
+function artHeatmap() {
+  const rows = [[36, 62, 71, 44, 80], [55, 29, 66, 90, 47], [72, 81, 38, 58, 68], [41, 77, 85, 33, 74]];
+  return `<div class="auth-heat" aria-hidden="true">${rows.map((r) => r.map((v) => `<i style="background:${heat(v)}" class="${v < 50 ? "w" : ""}">${v}</i>`).join("")).join("")}</div>`;
+}
+const pwField = (name, auto, extra = "") => `<span class="pw"><input name="${name}" type="password" required autocomplete="${auto}" ${extra}><button type="button" class="eye" aria-label="Show or hide password">${svg("eye", 18)}</button></span>`;
+function bindEyes(root) {
+  root.querySelectorAll(".eye").forEach((b) => (b.onclick = () => { const i = b.previousElementSibling; i.type = i.type === "password" ? "text" : "password"; b.classList.toggle("on", i.type === "text"); }));
+}
+function renderLogin(mode = "login") {
+  const canRegister = S.config.registration !== "closed";
+  $("#app").innerHTML = `<div class="auth">
+    <section class="auth-art"><div class="auth-brand">${LOGO}<span>Diagno</span></div>
+      <h1>See each student's weak topics <em>before</em> the exam.</h1>
+      <p>AI-powered math diagnostic detection for Form 4 mathematics teachers.</p>
+      ${artHeatmap()}
+      <ul><li>${svg("upload", 18)} Upload quiz marks from a CSV file</li><li>${svg("analysis", 18)} The AI flags weak chapters and explains why</li><li>${svg("reports", 18)} Print a clear report for a student or class</li></ul></section>
+    <section class="auth-panel"><div class="auth-card">
+      ${canRegister ? `<div class="tabs" role="tablist"><button type="button" role="tab" data-m="login">Log in</button><button type="button" role="tab" data-m="register">Create account</button></div>` : ""}
+      <div id="authBody"></div></div><p class="auth-foot">${esc(S.config.school || "")}</p></section></div>`;
+  const draw = (m) => {
+    document.querySelectorAll(".tabs button").forEach((b) => { b.classList.toggle("on", b.dataset.m === m); b.setAttribute("aria-selected", b.dataset.m === m); });
+    m === "register" ? drawRegister() : drawLogin();
+  };
+  document.querySelectorAll(".tabs button").forEach((b) => (b.onclick = () => draw(b.dataset.m)));
+  draw(canRegister ? mode : "login");
+}
+function drawLogin() {
+  const box = $("#authBody");
+  box.innerHTML = `<h2>Welcome back</h2><p class="muted">Log in to your teacher or administrator account.</p>
+    <form id="loginForm"><label>Email<input name="email" type="email" required autocomplete="username" placeholder="name@school.edu.my"></label>
+    <label>Password${pwField("password", "current-password")}</label>
     <p class="form-error" id="loginErr" hidden></p><button class="btn primary wide">Log in</button>
-    ${S.config.demo_logins ? `<div class="demo"><p class="muted">Demo accounts:</p>
-    <button type="button" class="chip" data-e="guru@diagno.my" data-p="guru123">Teacher</button>
-    <button type="button" class="chip" data-e="admin@diagno.my" data-p="admin123">Administrator</button></div>`
-      : `<p class="muted" style="margin-top:22px;font-size:13px">Use the login details you were given.</p>`}</form></div>`;
+    <p class="muted small">Forgot your password? Ask your administrator to set a new one.</p></form>
+    ${S.config.demo_logins ? `<div class="demo"><p class="muted">Demo accounts:</p><button type="button" class="chip" data-e="guru@diagno.my" data-p="guru123">Teacher</button><button type="button" class="chip" data-e="admin@diagno.my" data-p="admin123">Administrator</button></div>` : ""}`;
+  bindEyes(box);
   const f = $("#loginForm");
-  f.querySelectorAll(".chip").forEach((b) => (b.onclick = () => { f.elements.email.value = b.dataset.e; f.elements.password.value = b.dataset.p; }));
+  box.querySelectorAll(".chip").forEach((b) => (b.onclick = () => { f.elements.email.value = b.dataset.e; f.elements.password.value = b.dataset.p; }));
   f.onsubmit = async (e) => {
     e.preventDefault();
-    const err = $("#loginErr"); err.hidden = true;
+    const err = $("#loginErr"), btn = $(".btn.primary", f); err.hidden = true; btn.disabled = true;
     try {
       const r = await api("/login", { method: "POST", body: { email: f.elements.email.value, password: f.elements.password.value } });
       S.token = r.token; localStorage.setItem("diagno_token", r.token);
       location.hash = "#/dashboard"; boot();
-    } catch (ex) { err.textContent = ex.message; err.hidden = false; }
+    } catch (ex) { err.textContent = ex.message; err.hidden = false; btn.disabled = false; }
+  };
+}
+function drawRegister() {
+  const box = $("#authBody"), needsApproval = S.config.registration !== "open";
+  box.innerHTML = `<h2>Create a teacher account</h2><p class="muted">${needsApproval ? "An administrator approves new accounts before the first login." : "You can start using Diagno straight away."}</p>
+    <form id="regForm" novalidate><label>Full name<input name="name" required minlength="2" autocomplete="name" placeholder="e.g. Cikgu Nur Aina"></label>
+    <label>Email<input name="email" type="email" required autocomplete="email" placeholder="name@school.edu.my"></label>
+    <label>Password${pwField("password", "new-password", 'minlength="8"')}<small class="hint" id="pwHint">At least 8 characters.</small></label>
+    <label>Confirm password${pwField("confirm", "new-password")}</label>
+    <p class="form-error" id="regErr" hidden></p><button class="btn primary wide">Create account</button></form>`;
+  bindEyes(box);
+  const f = $("#regForm"), hint = $("#pwHint");
+  f.elements.password.oninput = () => {
+    const v = f.elements.password.value, score = (v.length >= 8) + /[0-9]/.test(v) + /[A-Z]/.test(v) + /[^A-Za-z0-9]/.test(v) + (v.length >= 12);
+    hint.textContent = v.length < 8 ? `At least 8 characters (${v.length}/8).` : score >= 3 ? "Strong password." : "Good. Add a number or symbol to make it stronger.";
+    hint.className = "hint" + (v.length < 8 ? "" : score >= 3 ? " strong" : " fair");
+  };
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    const err = $("#regErr"), btn = $(".btn.primary", f), d = Object.fromEntries(new FormData(f)); err.hidden = true;
+    const problem = !d.name.trim() || d.name.trim().length < 2 ? "Enter your full name." : !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(d.email.trim()) ? "Enter a valid email address."
+      : d.password.length < 8 ? "The password needs at least 8 characters." : d.password !== d.confirm ? "The two passwords do not match." : "";
+    if (problem) { err.textContent = problem; err.hidden = false; return; }
+    btn.disabled = true;
+    try {
+      const r = await api("/register", { method: "POST", body: { name: d.name, email: d.email, password: d.password } });
+      if (r.token) { S.token = r.token; localStorage.setItem("diagno_token", r.token); location.hash = "#/dashboard"; boot(); return; }
+      box.innerHTML = `<div class="success">${svg("check", 54)}<h2>Account created</h2><p>Your request was sent. Once the administrator approves it, you can log in with <strong>${esc(d.email)}</strong>.</p>
+        <button type="button" class="btn primary wide" id="toLogin">Back to log in</button></div>`;
+      $("#toLogin").onclick = () => renderLogin("login");
+    } catch (ex) { err.textContent = ex.message; err.hidden = false; btn.disabled = false; }
   };
 }
 function logout(silent) {
@@ -126,13 +199,14 @@ function logout(silent) {
   if (!silent) toast("You are logged out.");
 }
 function renderShell() {
-  const nav = [["dashboard", "Dashboard"], ["classes", "Classes"], ["students", "Students"], ["upload", "Upload marks"],
-    ["analysis", "AI analysis"], ["reports", "Reports"], ["model", "AI model"], ["review", "Expert review"]];
-  if (S.user.role === "admin") nav.push(["admin", "Admin"]);
-  $("#app").innerHTML = `<div class="shell"><aside class="side"><a class="brand" href="#/dashboard">Diagno</a>
-    <nav id="nav" aria-label="Main">${nav.map(([k, l]) => `<a href="#/${k}" data-k="${k}">${l}</a>`).join("")}</nav>
-    <div class="who"><strong>${esc(S.user.name)}</strong><span>${S.user.role === "admin" ? "Administrator" : "Mathematics teacher"}</span>
-    <button class="link" id="logout">Log out</button></div></aside><main id="view" tabindex="-1"></main></div>`;
+  const nav = [["dashboard", "Dashboard", "home"], ["classes", "Classes", "classes"], ["students", "Students", "students"], ["upload", "Upload marks", "upload"],
+    ["analysis", "AI analysis", "analysis"], ["reports", "Reports", "reports"], ["model", "AI model", "model"], ["review", "Expert review", "review"]];
+  if (S.user.role === "admin") nav.push(["admin", "Admin", "admin"]);
+  const initials = S.user.name.replace(/^(Cikgu|Pn\.|En\.|Dr\.?)\s+/i, "").split(/\s+/).filter((w) => /^[a-z]/i.test(w)).slice(0, 2).map((w) => w[0]).join("").toUpperCase();
+  $("#app").innerHTML = `<div class="shell"><aside class="side"><a class="brand" href="#/dashboard">${LOGO}<span>Diagno</span></a>
+    <nav id="nav" aria-label="Main">${nav.map(([k, l, i]) => `<a href="#/${k}" data-k="${k}">${svg(i)}<span>${l}</span></a>`).join("")}</nav>
+    <div class="who"><span class="avatar" aria-hidden="true">${esc(initials)}</span><div><strong>${esc(S.user.name)}</strong><span>${S.user.role === "admin" ? "Administrator" : "Mathematics teacher"}</span></div>
+    <button class="icon-btn" id="logout" title="Log out" aria-label="Log out">${svg("logout", 18)}</button></div></aside><main id="view" tabindex="-1"></main></div>`;
   $("#logout").onclick = () => logout();
 }
 
@@ -157,15 +231,17 @@ ROUTES.dashboard = async (v) => {
   const lede = d.n_analysed
     ? `${d.n_high_risk} of ${d.n_analysed} analysed students have ${S.riskHigh} or more topics flagged as weak.`
     : "No analysis yet. Upload marks, then run the AI analysis to see who needs help first.";
+  const stat = (icon, tone, value, label) => `<div class="stat ${tone}"><span class="stat-ic">${svg(icon, 24)}</span><div><b>${value}</b><span>${label}</span></div></div>`;
   v.innerHTML = `<header class="page"><h1>Hello, ${esc(S.user.name.split(" ").slice(0, 2).join(" "))}</h1><p class="lede">${esc(lede)}</p></header>
-  <div class="split"><section><h2>Topics where most students are weak</h2>${d.n_analysed
+  <div class="stats">${stat("students", "blue", d.n_students, "Students")}${stat("classes", "green", d.n_classes, "Classes")}${stat("warn", "red", d.n_high_risk, "High-risk students")}${stat("reports", "amber", d.n_reports, "PDF reports")}</div>
+  <div class="split"><section class="card"><h2>Topics where most students are weak</h2>${d.n_analysed
     ? sorted.map(([c, p]) => `<div class="bar"><span>${esc(S.topicName[c])}</span><div class="track"><i style="width:${p}%"></i></div><b>${p}%</b></div>`).join("") +
       `<p class="muted" style="font-size:13px">Share of analysed students flagged weak in each topic.</p>`
     : emptyBox("Results appear here after your first analysis.")}</section>
-  <section><h2>Students needing attention</h2>${d.at_risk.length ? `<div class="tablewrap"><table><thead><tr><th>Student</th><th>Class</th><th class="num">Weak topics</th></tr></thead><tbody>${
+  <section class="card"><h2>Students needing attention</h2>${d.at_risk.length ? `<div class="tablewrap"><table><thead><tr><th>Student</th><th>Class</th><th class="num">Weak topics</th></tr></thead><tbody>${
       d.at_risk.map((s) => `<tr><td>${esc(s.name)}</td><td>${esc(s.class)}</td><td class="num">${s.n_weak} of ${S.codes.length}</td></tr>`).join("")}</tbody></table></div>`
       : emptyBox("No high-risk students at the moment.")}</section></div>
-  <section><h2>Your classes</h2>${d.classes.length ? `<div class="tablewrap"><table><thead><tr><th>Class</th><th class="num">Students</th><th class="num">Analysed</th><th class="num">High risk</th><th>Last analysis</th><th></th></tr></thead><tbody>${
+  <section class="card"><h2>Your classes</h2>${d.classes.length ? `<div class="tablewrap"><table><thead><tr><th>Class</th><th class="num">Students</th><th class="num">Analysed</th><th class="num">High risk</th><th>Last analysis</th><th></th></tr></thead><tbody>${
     d.classes.map((c) => `<tr><td><strong>${esc(c.name)}</strong></td><td class="num">${c.students}</td><td class="num">${c.analysed}</td><td class="num">${c.high_risk}</td><td>${esc(c.run_at || "Not yet")}</td><td class="acts"><button class="btn small" data-go="${c.id}">Open analysis</button></td></tr>`).join("")}</tbody></table></div>`
     : emptyBox(`You have no classes yet. <a href="#/classes">Add your first class</a>.`)}</section>
   <p class="note">AI model accuracy ${pct(d.model.accuracy)}, F1 ${d.model.f1.toFixed(2)} on held-out test data. This is synthetic data, so treat these numbers as a baseline. See the <a href="#/model">AI model</a> page.</p>`;
@@ -204,12 +280,13 @@ ROUTES.students = async (v) => {
   const stForm = (s = {}) => `<label>Full name<input name="name" required minlength="2" value="${esc(s.name || "")}"></label>
     <div class="row2"><label>Matric number<input name="matric" value="${esc(s.matric || "")}"></label>
     <label>Gender<select name="gender"><option value="">-</option><option ${s.gender === "Male" ? "selected" : ""}>Male</option><option ${s.gender === "Female" ? "selected" : ""}>Female</option></select></label></div>`;
-  v.innerHTML = head("Students", "Latest score per topic. Scores below 50 are shown in red.", picker() + `<button class="btn primary" id="add">Add student</button>`) +
-    (list.length ? `<div class="tablewrap"><table><thead><tr><th>Name</th><th>Matric</th>${S.codes.map((c) => `<th class="num" title="${esc(S.topicName[c])}">${S.short[c]}</th>`).join("")}<th></th></tr></thead><tbody>${
+  v.innerHTML = head("Students", "Latest score per topic. Scores below 50 are shown in red.", `<input type="search" id="stSearch" class="search" placeholder="Search name or matric" aria-label="Search students">` + picker() + `<button class="btn primary" id="add">Add student</button>`) +
+    (list.length ? `<div class="tablewrap"><table class="roster"><thead><tr><th>Name</th><th>Matric</th>${S.codes.map((c) => `<th class="num" title="${esc(S.topicName[c])}">${S.short[c]}</th>`).join("")}<th></th></tr></thead><tbody>${
       list.map((s) => `<tr><td>${esc(s.name)}</td><td>${esc(s.matric || "-")}</td>${S.codes.map((c) => {
         const x = s.scores[c]; return `<td class="num ${x < 50 ? "low" : ""}">${x ?? "-"}</td>`; }).join("")}
       <td class="acts"><button class="btn small" data-a="marks" data-id="${s.id}">Scores</button><button class="btn small" data-a="edit" data-id="${s.id}">Edit</button><button class="btn small danger" data-a="del" data-id="${s.id}">Delete</button></td></tr>`).join("")}</tbody></table></div>`
       : emptyBox(`No students in this class yet. Add one, or <a href="#/upload">upload a CSV</a>.`));
+  $("#stSearch").oninput = (e) => { const q = e.target.value.toLowerCase(); v.querySelectorAll("tbody tr").forEach((tr) => (tr.hidden = !(tr.cells[0].textContent + " " + tr.cells[1].textContent).toLowerCase().includes(q))); };
   $("#add").onclick = () => openModal({ title: "Add student", body: stForm(), onSubmit: async (d) => { await api(`/classes/${S.classId}/students`, { method: "POST", body: d }); toast("Student added."); route(); } });
   v.onclick = async (e) => {
     const b = e.target.closest("button[data-a]"); if (!b) return;
@@ -410,7 +487,8 @@ ROUTES.review = async (v) => {
 
 /* ---------------------------------------------------------------- admin */
 ROUTES.admin = async (v) => {
-  const [users, logs] = await Promise.all([api("/users"), api("/logs")]);
+  const [everyone, logs] = await Promise.all([api("/users"), api("/logs")]);
+  const users = everyone.filter((u) => u.role !== "pending"), pending = everyone.filter((u) => u.role === "pending");
   const form = (u = {}) => `<label>Full name<input name="name" required minlength="2" value="${esc(u.name || "")}"></label>
     <label>Email<input name="email" type="email" required value="${esc(u.email || "")}"></label>
     <label>${u.id ? "New password (leave empty to keep)" : "Password (min 6 characters)"}<input name="password" type="password" minlength="6" ${u.id ? "" : "required"}></label>
@@ -418,7 +496,10 @@ ROUTES.admin = async (v) => {
     <label>Status<select name="active"><option value="true" ${u.active !== false ? "selected" : ""}>Active</option><option value="false" ${u.active === false ? "selected" : ""}>Deactivated</option></select></label></div>`;
   const payload = (d) => ({ name: d.name, email: d.email, password: d.password || null, role: d.role, active: d.active === "true" });
   v.innerHTML = head("Admin", "Manage accounts and review activity.", `<button class="btn primary" id="add">Add user</button>`) +
-    `<section><h2>Accounts</h2><div class="tablewrap"><table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th class="num">Classes</th><th>Status</th><th></th></tr></thead><tbody>${
+    `<section class="card"><h2>Account requests ${pending.length ? `<span class="count">${pending.length}</span>` : ""}</h2>${pending.length
+      ? `<div class="tablewrap"><table><thead><tr><th>Name</th><th>Email</th><th></th></tr></thead><tbody>${pending.map((u) => `<tr><td>${esc(u.name)}</td><td>${esc(u.email)}</td><td class="acts"><button class="btn small primary" data-a="ok" data-id="${u.id}">Approve</button><button class="btn small danger" data-a="no" data-id="${u.id}">Reject</button></td></tr>`).join("")}</tbody></table></div>`
+      : emptyBox("No requests waiting. New registrations appear here.")}</section>
+    <section><h2>Accounts</h2><div class="tablewrap"><table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th class="num">Classes</th><th>Status</th><th></th></tr></thead><tbody>${
       users.map((u) => `<tr><td>${esc(u.name)}</td><td>${esc(u.email)}</td><td>${u.role === "admin" ? "Administrator" : "Teacher"}</td><td class="num">${u.classes}</td><td><span class="chip ${u.active ? "ok" : "bad"}">${u.active ? "Active" : "Deactivated"}</span></td>
       <td class="acts"><button class="btn small" data-a="edit" data-id="${u.id}">Edit</button><button class="btn small danger" data-a="del" data-id="${u.id}">Delete</button></td></tr>`).join("")}</tbody></table></div></section>
     <section><h2>Recent activity</h2><div class="tablewrap"><table><thead><tr><th>When</th><th>User</th><th>Action</th><th>Detail</th></tr></thead><tbody>${
@@ -426,7 +507,9 @@ ROUTES.admin = async (v) => {
   $("#add").onclick = () => openModal({ title: "Add user", body: form(), onSubmit: async (d) => { await api("/users", { method: "POST", body: payload(d) }); toast("User added."); route(); } });
   v.onclick = async (e) => {
     const b = e.target.closest("button[data-a]"); if (!b) return;
-    const u = users.find((x) => x.id === Number(b.dataset.id));
+    const u = everyone.find((x) => x.id === Number(b.dataset.id));
+    if (b.dataset.a === "ok") act(async () => { await api(`/users/${u.id}/approve`, { method: "POST" }); toast(`${u.name} can now log in.`); route(); });
+    if (b.dataset.a === "no" && await confirmBox(`Reject and remove the request from ${u.name}?`, "Reject")) act(async () => { await api(`/users/${u.id}`, { method: "DELETE" }); toast("Request rejected."); route(); });
     if (b.dataset.a === "edit") openModal({ title: "Edit user", body: form(u), onSubmit: async (d) => { await api(`/users/${u.id}`, { method: "PUT", body: payload(d) }); toast("User updated."); route(); } });
     if (b.dataset.a === "del" && await confirmBox(`Delete the account of ${u.name}?`)) act(async () => { await api(`/users/${u.id}`, { method: "DELETE" }); toast("User deleted."); route(); });
   };
